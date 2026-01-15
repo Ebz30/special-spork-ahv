@@ -1,0 +1,16 @@
+env
+.env
+.env.*
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pkl
+*.sqlite3
+venv/
+/.venv
+dist/
+build/
+node_modules/
+secrets.json
+*.log
+README.md

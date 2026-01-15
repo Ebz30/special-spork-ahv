@@ -1,0 +1,13 @@
+streamlit>=1.30
+pandas>=2.0
+numpy
+scipy
+matplotlib
+seaborn
+plotly
+openpyxl
+xlrd
+fpdf
+python-dotenv
+requests
+scikit-learn
