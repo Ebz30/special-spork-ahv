@@ -99,6 +99,15 @@ def main():
             ci = confidence_interval(df[col].dropna())
             st.write({"95% CI": ci})
 
+    # T-test UI
+    if len(numeric_cols) >= 2:
+        st.subheader("T-test (two independent samples)")
+        t1 = st.selectbox("Sample 1", options=numeric_cols, key='t1')
+        t2 = st.selectbox("Sample 2", options=numeric_cols, key='t2')
+        if st.button("Run t-test"):
+            res = t_test(df[t1], df[t2])
+            st.write(res)
+
     st.header("Visualizations")
     if numeric_cols:
         st.subheader("Histogram")
@@ -148,6 +157,11 @@ def main():
             st.success("Email sent")
         else:
             st.error("Email failed (configure SENDGRID_API_KEY and SENDGRID_FROM)")
+
+    # JSON export
+    st.subheader("Exports")
+    json_data = df.to_json(orient='records')
+    st.download_button("Download cleaned JSON", data=json_data, file_name='cleaned.json', mime='application/json')
 
 if __name__ == '__main__':
     main()
