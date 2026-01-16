@@ -1,4 +1,7 @@
 import io
+import matplotlib
+# Use non-interactive backend for headless environments
+matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import seaborn as sns
 import pandas as pd

@@ -14,32 +14,66 @@ from ai_insights import generate_summary_report, report_to_pdf, send_email_with_
 
 st.set_page_config(page_title="Data Analysis Assistant (MVP)", layout='centered')
 
+# Minimal CSS for rounded buttons, inputs, cards, and high-contrast
+_style = """
+<style>
+:root{--accent:#3478f6;--bg:#ffffff;--muted:#6b7280}
+body {background-color: var(--bg);}
+.stButton>button {border-radius: 10px; background-color: var(--accent); color: white; border: none; padding: 8px 14px}
+.stButton>button:hover {filter: brightness(0.95); box-shadow: 0 4px 12px rgba(52,120,246,0.12)}
+input, textarea {border-radius: 8px; border: 1px solid #e5e7eb; padding: 8px}
+.stFileUpload {border-radius: 8px}
+.card {background: #fff; border: 1px solid #eef2ff; border-radius: 12px; padding: 18px; box-shadow: 0 6px 18px rgba(15,23,36,0.03); margin-bottom: 16px}
+h1, h2, h3 {font-family: 'Open Sans', Roboto, Arial, sans-serif}
+.muted {color: var(--muted); font-size: 0.95rem}
+@media (max-width: 600px) { .card {padding:12px} }
+</style>
+"""
+st.markdown(_style, unsafe_allow_html=True)
+
+
 def login_section():
     st.sidebar.header("Login")
     st.sidebar.write("Paste your Supabase user `id_token` (short-term) to authenticate.")
     token = st.sidebar.text_area("Supabase id_token", height=80)
+    st.sidebar.markdown("\n")
+    st.sidebar.markdown("**Demo mode**: enable view-only demo for recruiters/peers")
+    demo = st.sidebar.checkbox("Demo mode (view-only)")
     if token:
         user = validate_supabase_token(token)
         if is_authorized(user):
             st.sidebar.success(f"Authorized: {user.get('email')}")
-            return True
+            return True, demo
         else:
             st.sidebar.error("Not authorized.")
-            return False
+            return False, demo
     st.sidebar.info("Sign in via Supabase Google OAuth in production (not configured).")
-    return False
+    return False, demo
 
 
 def main():
     st.title("Data Analysis Assistant — Minimal MVP")
-    authorized = login_section()
-    if not authorized:
+    authorized, demo_mode = login_section()
+    if not authorized and not demo_mode:
         st.warning("Please authenticate with a Supabase id_token to continue.")
         st.stop()
+    if demo_mode and not authorized:
+        st.info("Demo mode: view-only access. Editing and emailing are disabled.")
 
+    st.markdown('<div class="card">', unsafe_allow_html=True)
     st.header("Upload Dataset")
-    uploaded = st.file_uploader("Upload CSV / Excel / JSON", type=['csv', 'xls', 'xlsx', 'json'])
+    uploaded = st.file_uploader("Upload CSV / Excel / JSON", type=['csv', 'xls', 'xlsx', 'json'], help='Supported: CSV, XLS, XLSX, JSON')
+    st.markdown('</div>', unsafe_allow_html=True)
     df = None
+    # If demo mode is enabled and no file uploaded, load a small sample dataset
+    if demo_mode and not uploaded:
+        df = pd.DataFrame({
+            'date': pd.date_range(start='2020-01-01', periods=10, freq='D'),
+            'value': [10,12,9,11,13,12,14,13,15,16],
+            'category': ['A','A','B','B','A','C','B','C','A','B']
+        })
+        st.info('Loaded demo dataset (view-only)')
+        st.dataframe(df.head(20))
     if uploaded:
         try:
             if uploaded.name.endswith('.csv'):
@@ -57,6 +91,7 @@ def main():
         st.info("Upload a dataset to enable cleaning, stats, and visualizations.")
         return
 
+    st.markdown('<div class="card">', unsafe_allow_html=True)
     st.header("Data Quality & Cleaning")
     if st.checkbox("Show messy data detection"):
         st.subheader("Missing values")
@@ -67,11 +102,14 @@ def main():
         st.json(detect_outliers_zscore(df))
 
     st.subheader("String cleaning options")
-    if st.button("Clean string columns (trim, lower, remove special)"):
-        for c in df.select_dtypes(include=['object']).columns:
-            df[c] = clean_strings(df[c])
-        st.success("String columns cleaned.")
-        st.dataframe(df.head(20))
+    if not demo_mode:
+        if st.button("Clean string columns (trim, lower, remove special)"):
+            for c in df.select_dtypes(include=['object']).columns:
+                df[c] = clean_strings(df[c])
+            st.success("String columns cleaned.")
+            st.dataframe(df.head(20))
+    else:
+        st.info("Demo mode enabled — editing disabled")
 
     st.subheader("Missing value handling")
     col_choice = st.multiselect("Columns to operate on", options=list(df.columns), default=None)
@@ -79,14 +117,18 @@ def main():
     value = None
     if strategy == 'value':
         value = st.text_input("Value to fill with")
-    if st.button("Apply fill missing"):
-        df = fill_missing(df, strategy=strategy, columns=col_choice if col_choice else None, value=value)
-        st.success("Missing values filled")
+    if not demo_mode:
+        if st.button("Apply fill missing"):
+            df = fill_missing(df, strategy=strategy, columns=col_choice if col_choice else None, value=value)
+            st.success("Missing values filled")
 
-    if st.button("Drop columns with >50% missing"):
-        df = drop_missing(df, threshold=0.5)
-        st.success("Dropped sparse columns")
+    if not demo_mode:
+        if st.button("Drop columns with >50% missing"):
+            df = drop_missing(df, threshold=0.5)
+            st.success("Dropped sparse columns")
+    st.markdown('</div>', unsafe_allow_html=True)
 
+    st.markdown('<div class="card">', unsafe_allow_html=True)
     st.header("Statistics & Probability")
     if st.checkbox("Show summary statistics"):
         st.dataframe(summary_stats(df))
@@ -107,7 +149,9 @@ def main():
         if st.button("Run t-test"):
             res = t_test(df[t1], df[t2])
             st.write(res)
+    st.markdown('</div>', unsafe_allow_html=True)
 
+    st.markdown('<div class="card">', unsafe_allow_html=True)
     st.header("Visualizations")
     if numeric_cols:
         st.subheader("Histogram")
@@ -130,7 +174,9 @@ def main():
         png = plot_heatmap(df.select_dtypes(include=['number']))
         st.image(png)
         st.download_button("Download heatmap PNG", data=png, file_name=f"heatmap.png", mime='image/png')
+    st.markdown('</div>', unsafe_allow_html=True)
 
+    st.markdown('<div class="card">', unsafe_allow_html=True)
     st.header("Export & Report")
     csv = df.to_csv(index=False).encode('utf-8')
     st.download_button("Download cleaned CSV", data=csv, file_name='cleaned.csv', mime='text/csv')
@@ -149,19 +195,23 @@ def main():
 
     st.subheader("Email report (SendGrid)")
     to_email = st.text_input("Send to email")
-    if st.button("Send report"):
-        text = generate_summary_report(df)
-        pdf = report_to_pdf(text, [])
-        ok = send_email_with_report(to_email, "Data Analysis Report", text, pdf)
-        if ok:
-            st.success("Email sent")
-        else:
-            st.error("Email failed (configure SENDGRID_API_KEY and SENDGRID_FROM)")
+    if not demo_mode:
+        if st.button("Send report"):
+            text = generate_summary_report(df)
+            pdf = report_to_pdf(text, [])
+            ok = send_email_with_report(to_email, "Data Analysis Report", text, pdf)
+            if ok:
+                st.success("Email sent")
+            else:
+                st.error("Email failed (configure SENDGRID_API_KEY and SENDGRID_FROM)")
+    else:
+        st.info("Demo mode enabled — emailing disabled")
 
     # JSON export
     st.subheader("Exports")
     json_data = df.to_json(orient='records')
     st.download_button("Download cleaned JSON", data=json_data, file_name='cleaned.json', mime='application/json')
+    st.markdown('</div>', unsafe_allow_html=True)
 
 if __name__ == '__main__':
     main()

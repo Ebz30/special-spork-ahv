@@ -32,6 +32,7 @@ def report_to_pdf(text: str, charts: list[bytes] | None = None) -> bytes:
     # For chart bytes, write to temp files and add images
     if charts:
         for c in charts:
+            tmpname = None
             try:
                 with tempfile.NamedTemporaryFile(delete=False, suffix='.png') as tf:
                     tf.write(c)
@@ -39,10 +40,11 @@ def report_to_pdf(text: str, charts: list[bytes] | None = None) -> bytes:
                 pdf.add_page()
                 pdf.image(tmpname, x=10, y=20, w=180)
             finally:
-                try:
-                    os.unlink(tmpname)
-                except Exception:
-                    pass
+                if tmpname:
+                    try:
+                        os.unlink(tmpname)
+                    except Exception:
+                        pass
     # Return PDF as bytes
     pdf_bytes = pdf.output(dest='S').encode('latin-1')
     return pdf_bytes

@@ -1,0 +1,6 @@
+{
+  "python.analysis.typeCheckingMode": "off",
+  "python.analysis.reportMissingImports": false,
+  "python.analysis.extraPaths": ["."],
+  "editor.formatOnSave": false
+}
