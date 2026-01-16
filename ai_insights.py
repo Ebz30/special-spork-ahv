@@ -2,13 +2,11 @@ import pandas as pd
 from fpdf import FPDF
 import io
 import os
-import requests
-from dotenv import load_dotenv
 import tempfile
+from typing import List, Optional
+from dotenv import load_dotenv
 
 load_dotenv()
-SENDGRID_API_KEY = os.getenv('SENDGRID_API_KEY')
-SENDGRID_FROM = os.getenv('SENDGRID_FROM')
 
 
 def generate_summary_report(df: pd.DataFrame) -> str:
@@ -49,20 +47,3 @@ def report_to_pdf(text: str, charts: list[bytes] | None = None) -> bytes:
     pdf_bytes = pdf.output(dest='S').encode('latin-1')
     return pdf_bytes
 
-
-def send_email_with_report(to_email: str, subject: str, content: str, pdf_bytes: bytes) -> bool:
-    if not SENDGRID_API_KEY or not SENDGRID_FROM:
-        return False
-    url = "https://api.sendgrid.com/v3/mail/send"
-    headers = {"Authorization": f"Bearer {SENDGRID_API_KEY}", "Content-Type": "application/json"}
-    # Basic multipartless email: attach PDF via base64
-    import base64
-    attachment = base64.b64encode(pdf_bytes).decode()
-    data = {
-        "personalizations": [{"to": [{"email": to_email}], "subject": subject}],
-        "from": {"email": SENDGRID_FROM},
-        "content": [{"type": "text/plain", "value": content}],
-        "attachments": [{"content": attachment, "type": "application/pdf", "filename": "report.pdf"}]
-    }
-    r = requests.post(url, headers=headers, json=data, timeout=10)
-    return r.status_code in (200, 202)
