@@ -299,9 +299,9 @@ def main():
     if st.checkbox("Show messy data detection"):
         st.subheader("Missing values")
         st.table(detect_missing(df))
-        st.subheader("Duplicate rows")
+        st.subheader('Duplicate rows')
         st.write(detect_duplicates(df))
-        st.subheader("Outlier counts (Z-score)")
+        st.subheader('Outlier counts (Z-score)')
         st.json(detect_outliers_zscore(df))
         st.subheader("Outlier counts (IQR)")
         st.json(detect_outliers_iqr(df))
