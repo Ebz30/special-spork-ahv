@@ -1,12 +1,21 @@
 import io
 import os
+import secrets
+import time
 from urllib.parse import quote
 
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from auth import validate_supabase_token, is_authorized
+from auth import (
+    generate_pkce_pair,
+    build_google_oauth_url,
+    exchange_code_for_session,
+    get_user_from_access_token,
+    refresh_access_token,
+    is_authorized,
+)
 from cleaning import (
     detect_missing,
     detect_duplicates,
@@ -131,21 +140,98 @@ def end_card():
 
 def login_section():
     st.sidebar.header("Login")
-    st.sidebar.write("Paste your Supabase user `id_token` to authenticate.")
-    token = st.sidebar.text_area("Supabase id_token", height=80)
-    if token:
-        user = validate_supabase_token(token)
-        if is_authorized(user):
-            st.sidebar.success(f"Authorized: {user.get('email')}")
-            return True, False
-        st.sidebar.error("Not authorized.")
-        return False, False
+    redirect_url = os.getenv("SUPABASE_REDIRECT_URL", "")
+
+    if "oauth_state" not in st.session_state:
+        st.session_state["oauth_state"] = secrets.token_urlsafe(16)
+    if "pkce_verifier" not in st.session_state:
+        verifier, challenge = generate_pkce_pair()
+        st.session_state["pkce_verifier"] = verifier
+        st.session_state["pkce_challenge"] = challenge
+
+    state = st.session_state["oauth_state"]
+    challenge = st.session_state.get("pkce_challenge", "")
+
+    query_params = st.query_params if hasattr(st, "query_params") else st.experimental_get_query_params()
+    code = query_params.get("code")
+    returned_state = query_params.get("state")
+    if isinstance(code, list):
+        code = code[0]
+    if isinstance(returned_state, list):
+        returned_state = returned_state[0]
+
+    if code and returned_state == state:
+        session = exchange_code_for_session(code, st.session_state.get("pkce_verifier", ""))
+        access_token = session.get("access_token")
+        if access_token:
+            st.session_state["session"] = {
+                "access_token": access_token,
+                "refresh_token": session.get("refresh_token"),
+                "expires_at": session.get("expires_at"),
+            }
+            user = get_user_from_access_token(access_token)
+            if is_authorized(user):
+                st.session_state["user"] = user
+                st.session_state["just_logged_in"] = True
+                st.session_state.pop("auth_error", None)
+                st.sidebar.success(f"Authorized: {user.get('email')}")
+                st.sidebar.caption("Logged in via Google OAuth.")
+                if hasattr(st, "query_params"):
+                    st.query_params.clear()
+                else:
+                    st.experimental_set_query_params()
+                return True, False
+            st.sidebar.error("Not authorized.")
+            return False, False
+        st.sidebar.error("Login failed. Try again.")
+        err = session.get("_error")
+        if err:
+            st.sidebar.caption(f"Auth error: {err}")
+            st.session_state["auth_error"] = err
+    elif code and returned_state != state:
+        st.sidebar.error("Invalid login state. Please retry.")
+        st.session_state["auth_error"] = "Invalid OAuth state returned from provider."
+
+    session = st.session_state.get("session", {})
+    access_token = session.get("access_token")
+    refresh_token = session.get("refresh_token")
+    expires_at = session.get("expires_at")
+    if access_token and expires_at and time.time() > float(expires_at) and refresh_token:
+        refreshed = refresh_access_token(refresh_token)
+        if refreshed.get("access_token"):
+            st.session_state["session"] = {
+                "access_token": refreshed.get("access_token"),
+                "refresh_token": refreshed.get("refresh_token", refresh_token),
+                "expires_at": refreshed.get("expires_at"),
+            }
+        else:
+            err = refreshed.get("_error")
+            if err:
+                st.sidebar.caption(f"Session refresh error: {err}")
+                st.session_state["auth_error"] = err
+
+    user = st.session_state.get("user")
+    if user and is_authorized(user):
+        st.sidebar.success(f"Authorized: {user.get('email')}")
+        if st.sidebar.button("Log out"):
+            st.session_state.pop("user", None)
+            st.session_state.pop("session", None)
+            st.session_state.pop("oauth_state", None)
+            st.session_state.pop("pkce_verifier", None)
+            st.session_state.pop("pkce_challenge", None)
+            st.session_state.pop("auth_error", None)
+        return True, False
 
     if DEMO_MODE:
         st.sidebar.info("Demo mode enabled. View-only access.")
         return True, True
 
-    st.sidebar.info("Supabase Google OAuth login is required in production.")
+    oauth_url = build_google_oauth_url(redirect_url, challenge, state)
+    if oauth_url:
+        st.sidebar.markdown(f"[Login with Google]({oauth_url})")
+        st.sidebar.caption("Uses Supabase OAuth redirect flow.")
+    else:
+        st.sidebar.warning("Missing Supabase OAuth configuration.")
     return False, False
 
 
@@ -178,9 +264,18 @@ def main():
     )
 
     authorized, demo_only = login_section()
+    auth_error = st.session_state.get("auth_error")
+    if auth_error and not authorized:
+        st.error(f"Authentication error: {auth_error}")
+    if st.session_state.pop("just_logged_in", False):
+        st.success("Login successful. Redirecting to your workspace.")
+        if hasattr(st, "rerun"):
+            st.rerun()
+        else:
+            st.experimental_rerun()
     disable_actions = demo_only
     if not authorized:
-        st.warning("Please authenticate with a Supabase id_token to continue.")
+        st.warning("Please authenticate with Google OAuth to continue.")
         st.stop()
 
     card("Upload Dataset", "upload")
