@@ -36,3 +36,26 @@ def plot_heatmap(df: pd.DataFrame) -> bytes:
     plt.close(fig)
     buf.seek(0)
     return buf.read()
+
+
+def plot_bar(df: pd.DataFrame, x_col: str, y_col: str, title: str = "Bar Chart", color='#3478f6') -> bytes:
+    fig, ax = plt.subplots()
+    sns.barplot(data=df, x=x_col, y=y_col, color=color, ax=ax)
+    ax.set_title(title)
+    ax.set_xticklabels(ax.get_xticklabels(), rotation=45, ha="right")
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', bbox_inches='tight')
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
+
+
+def plot_line(df: pd.DataFrame, x_col: str, y_col: str, title: str = "Line Chart", color='#3478f6') -> bytes:
+    fig, ax = plt.subplots()
+    sns.lineplot(data=df, x=x_col, y=y_col, color=color, ax=ax)
+    ax.set_title(title)
+    buf = io.BytesIO()
+    fig.savefig(buf, format='png', bbox_inches='tight')
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()

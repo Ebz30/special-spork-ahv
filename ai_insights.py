@@ -1,21 +1,25 @@
+import io
+import tempfile
 import pandas as pd
 from fpdf import FPDF
-import io
-import os
-import requests
-from dotenv import load_dotenv
-
-load_dotenv()
-SENDGRID_API_KEY = os.getenv('SENDGRID_API_KEY')
-SENDGRID_FROM = os.getenv('SENDGRID_FROM')
 
 
 def generate_summary_report(df: pd.DataFrame) -> str:
     lines = []
+    lines.append("Dataset Summary")
     lines.append(f"Rows: {len(df)}, Columns: {len(df.columns)}")
+    lines.append("")
     lines.append("Missing per column:")
-    lines += [f" - {c}: {int(df[c].isnull().sum())}" for c in df.columns]
+    for c in df.columns:
+        lines.append(f" - {c}: {int(df[c].isnull().sum())}")
     lines.append(f"Duplicates: {int(df.duplicated().sum())}")
+
+    numeric = df.select_dtypes(include=["number"])
+    if not numeric.empty:
+        lines.append("")
+        lines.append("Numeric stats (mean):")
+        for c in numeric.columns:
+            lines.append(f" - {c}: {numeric[c].mean():.4f}")
     return "\n".join(lines)
 
 
@@ -24,32 +28,16 @@ def report_to_pdf(text: str, charts: list[bytes] = None) -> bytes:
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     pdf.set_font("Arial", size=12)
-    for line in text.split('\n'):
+    for line in text.split("\n"):
         pdf.multi_cell(0, 6, line)
     if charts:
-        for c in charts:
-            pdf.add_page()
-            tmp = io.BytesIO(c)
-            pdf.image(tmp, x=10, y=20, w=180)
-    out = io.BytesIO()
-    pdf.output(out)
+        for chart in charts:
+            with tempfile.NamedTemporaryFile(suffix=".png") as tmp:
+                tmp.write(chart)
+                tmp.flush()
+                pdf.add_page()
+                pdf.image(tmp.name, x=10, y=20, w=180)
+    content = pdf.output(dest="S").encode("latin-1")
+    out = io.BytesIO(content)
     out.seek(0)
     return out.read()
-
-
-def send_email_with_report(to_email: str, subject: str, content: str, pdf_bytes: bytes) -> bool:
-    if not SENDGRID_API_KEY or not SENDGRID_FROM:
-        return False
-    url = "https://api.sendgrid.com/v3/mail/send"
-    headers = {"Authorization": f"Bearer {SENDGRID_API_KEY}", "Content-Type": "application/json"}
-    # Basic multipartless email: attach PDF via base64
-    import base64
-    attachment = base64.b64encode(pdf_bytes).decode()
-    data = {
-        "personalizations": [{"to": [{"email": to_email}], "subject": subject}],
-        "from": {"email": SENDGRID_FROM},
-        "content": [{"type": "text/plain", "value": content}],
-        "attachments": [{"content": attachment, "type": "application/pdf", "filename": "report.pdf"}]
-    }
-    r = requests.post(url, headers=headers, json=data, timeout=10)
-    return r.status_code in (200, 202)
