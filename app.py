@@ -8,51 +8,48 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
+from ai_insights import generate_llm_narrative, generate_summary_report, report_to_pdf
 from auth import (
-    generate_pkce_pair,
     build_google_oauth_url,
     exchange_code_for_session,
+    generate_pkce_pair,
     get_user_from_access_token,
-    refresh_access_token,
     is_authorized,
+    refresh_access_token,
 )
 from cleaning import (
-    detect_missing,
-    detect_duplicates,
-    detect_outliers_zscore,
-    detect_outliers_iqr,
     clean_strings,
-    fill_missing,
+    convert_column_type,
+    detect_duplicates,
+    detect_missing,
+    detect_outliers_iqr,
+    detect_outliers_zscore,
     drop_missing,
+    fill_missing,
     normalize_minmax,
     normalize_zscore,
-    convert_column_type,
 )
+from pipeline import append_step, run_pipeline, steps_from_json, steps_to_json
 from stats import (
-    summary_stats,
-    confidence_interval,
-    t_test,
-    chi_square_test,
-    correlation_matrix,
-    normal_distribution,
     binomial_distribution,
+    chi_square_test,
+    confidence_interval,
+    correlation_matrix,
     linear_regression,
+    normal_distribution,
+    summary_stats,
+    t_test,
 )
-from visualization import (
-    plot_histogram,
-    plot_scatter,
-    plot_heatmap,
-    plot_bar,
-    plot_line,
-)
-from ai_insights import generate_summary_report, report_to_pdf
+from visualization import plot_bar, plot_heatmap, plot_histogram, plot_line, plot_scatter
 
 load_dotenv()
 
-st.set_page_config(page_title="Data Analysis Assistant - Minimal MVP", layout="centered")
+st.set_page_config(page_title="Data Analysis Assistant", layout="wide")
 
 AUTHORIZED_EMAIL = os.getenv("AUTHORIZED_EMAIL", "").strip()
 DEMO_MODE = os.getenv("DEMO_MODE", "0").strip() == "1"
+MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "15"))
+LOCAL_TEST_MODE = os.getenv("LOCAL_TEST_MODE", "1").strip() == "1"
 
 
 def inject_styles():
@@ -60,82 +57,40 @@ def inject_styles():
         """
         <style>
         @import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap');
-        @import url('https://fonts.googleapis.com/icon?family=Material+Icons');
-
-        html, body, [class*="css"]  {
-            font-family: 'Open Sans', sans-serif;
-        }
-        .app-card {
-            background: #ffffff;
-            border: 1px solid #e6e6e6;
-            border-radius: 16px;
-            padding: 18px 20px;
-            margin: 10px 0 18px 0;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.04);
-        }
-        .app-title {
-            font-size: 28px;
-            font-weight: 700;
-            margin-bottom: 6px;
-        }
-        .app-subtitle {
-            color: #555;
-            margin-bottom: 12px;
-        }
-        .icon-title {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            font-weight: 600;
-            font-size: 18px;
-            margin-bottom: 8px;
-        }
-        .material-icons {
-            font-size: 20px;
-            color: #1b5eda;
-        }
-        .accent {
-            color: #1b5eda;
-            font-weight: 600;
-        }
-        .stButton>button {
-            border-radius: 999px;
-            border: 1px solid #1b5eda;
-            color: #1b5eda;
-            background: #ffffff;
-            padding: 0.4rem 1rem;
-        }
-        .stButton>button:hover {
-            background: #1b5eda;
-            color: #ffffff;
-        }
-        .stTextInput>div>div>input,
-        .stTextArea>div>div>textarea,
-        .stSelectbox>div>div>div,
-        .stMultiSelect>div>div>div {
-            border-radius: 10px !important;
-        }
+        html, body, [class*="css"]  { font-family: 'Open Sans', sans-serif; }
+        .app-card { background:#fff;border:1px solid #e6e6e6;border-radius:16px;padding:18px 20px;margin:10px 0 18px 0;box-shadow:0 4px 16px rgba(0,0,0,0.04); }
+        .app-title { font-size: 32px; font-weight: 700; margin-bottom: 6px; }
+        .app-subtitle { color:#555; margin-bottom:12px; }
+        .stButton>button { border-radius:999px; }
+        .stDownloadButton>button { border-radius:999px; }
         </style>
         """,
         unsafe_allow_html=True,
     )
 
 
-def card(title: str, icon: str):
-    st.markdown(
-        f"""
-        <div class="app-card">
-            <div class="icon-title">
-                <span class="material-icons">{icon}</span>
-                <span>{title}</span>
-            </div>
-        """,
-        unsafe_allow_html=True,
-    )
+def card(title: str):
+    st.markdown(f'<div class="app-card"><h3>{title}</h3>', unsafe_allow_html=True)
 
 
 def end_card():
     st.markdown("</div>", unsafe_allow_html=True)
+
+
+def add_pipeline_step(action: str, params: dict):
+    st.session_state["pipeline_steps"] = append_step(st.session_state.get("pipeline_steps", []), action, params)
+
+
+def sample_dataset() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "date": pd.date_range("2025-01-01", periods=14, freq="D"),
+            "region": ["east", "west", "north", "south", "east", "west", "north", "south", "east", "west", "north", "south", "east", "west"],
+            "sales": [120, 80, 95, 110, 130, 75, 98, 115, 140, 90, 105, 125, 150, 85],
+            "cost": [70, 45, 60, 66, 77, 43, 55, 68, 80, 52, 58, 72, 89, 48],
+            "channel": ["web", "store", "web", "store", "web", "store", "web", "store", "web", "store", "web", "store", "web", "store"],
+        }
+    )
 
 
 def login_section():
@@ -151,7 +106,6 @@ def login_section():
 
     state = st.session_state["oauth_state"]
     challenge = st.session_state.get("pkce_challenge", "")
-
     query_params = st.query_params if hasattr(st, "query_params") else st.experimental_get_query_params()
     code = query_params.get("code")
     returned_state = query_params.get("state")
@@ -173,9 +127,6 @@ def login_section():
             if is_authorized(user):
                 st.session_state["user"] = user
                 st.session_state["just_logged_in"] = True
-                st.session_state.pop("auth_error", None)
-                st.sidebar.success(f"Authorized: {user.get('email')}")
-                st.sidebar.caption("Logged in via Google OAuth.")
                 if hasattr(st, "query_params"):
                     st.query_params.clear()
                 else:
@@ -183,59 +134,45 @@ def login_section():
                 return True, False
             st.sidebar.error("Not authorized.")
             return False, False
-        st.sidebar.error("Login failed. Try again.")
-        err = session.get("_error")
-        if err:
-            st.sidebar.caption(f"Auth error: {err}")
-            st.session_state["auth_error"] = err
-    elif code and returned_state != state:
-        st.sidebar.error("Invalid login state. Please retry.")
-        st.session_state["auth_error"] = "Invalid OAuth state returned from provider."
 
     session = st.session_state.get("session", {})
-    access_token = session.get("access_token")
-    refresh_token = session.get("refresh_token")
-    expires_at = session.get("expires_at")
-    if access_token and expires_at and time.time() > float(expires_at) and refresh_token:
-        refreshed = refresh_access_token(refresh_token)
+    if session.get("access_token") and session.get("expires_at") and time.time() > float(session["expires_at"]):
+        refreshed = refresh_access_token(session.get("refresh_token", ""))
         if refreshed.get("access_token"):
             st.session_state["session"] = {
                 "access_token": refreshed.get("access_token"),
-                "refresh_token": refreshed.get("refresh_token", refresh_token),
+                "refresh_token": refreshed.get("refresh_token", session.get("refresh_token")),
                 "expires_at": refreshed.get("expires_at"),
             }
-        else:
-            err = refreshed.get("_error")
-            if err:
-                st.sidebar.caption(f"Session refresh error: {err}")
-                st.session_state["auth_error"] = err
 
     user = st.session_state.get("user")
     if user and is_authorized(user):
         st.sidebar.success(f"Authorized: {user.get('email')}")
         if st.sidebar.button("Log out"):
-            st.session_state.pop("user", None)
-            st.session_state.pop("session", None)
-            st.session_state.pop("oauth_state", None)
-            st.session_state.pop("pkce_verifier", None)
-            st.session_state.pop("pkce_challenge", None)
-            st.session_state.pop("auth_error", None)
+            for key in ["user", "session", "oauth_state", "pkce_verifier", "pkce_challenge"]:
+                st.session_state.pop(key, None)
         return True, False
 
     if DEMO_MODE:
         st.sidebar.info("Demo mode enabled. View-only access.")
         return True, True
 
+    if LOCAL_TEST_MODE and (not os.getenv("SUPABASE_URL") or not os.getenv("SUPABASE_REDIRECT_URL")):
+        st.sidebar.warning("LOCAL_TEST_MODE enabled: auth bypassed for local validation.")
+        return True, False
+
     oauth_url = build_google_oauth_url(redirect_url, challenge, state)
     if oauth_url:
         st.sidebar.markdown(f"[Login with Google]({oauth_url})")
-        st.sidebar.caption("Uses Supabase OAuth redirect flow.")
     else:
         st.sidebar.warning("Missing Supabase OAuth configuration.")
     return False, False
 
 
 def load_dataset(uploaded):
+    size_mb = uploaded.size / (1024 * 1024)
+    if size_mb > MAX_UPLOAD_MB:
+        raise ValueError(f"File exceeds MAX_UPLOAD_MB ({MAX_UPLOAD_MB}MB)")
     if uploaded.name.endswith(".csv"):
         return pd.read_csv(uploaded)
     if uploaded.name.endswith((".xls", ".xlsx")):
@@ -248,6 +185,7 @@ def load_dataset(uploaded):
 def set_df_state(df: pd.DataFrame):
     st.session_state["df_raw"] = df.copy()
     st.session_state["df"] = df.copy()
+    st.session_state["pipeline_steps"] = []
 
 
 def get_df_state() -> pd.DataFrame:
@@ -256,316 +194,268 @@ def get_df_state() -> pd.DataFrame:
 
 def main():
     inject_styles()
-
     st.markdown('<div class="app-title">Data Analysis Assistant</div>', unsafe_allow_html=True)
-    st.markdown(
-        '<div class="app-subtitle">Secure, minimal tool for cleaning, analyzing, and visualizing datasets.</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown('<div class="app-subtitle">Production-ready personal analytics copilot.</div>', unsafe_allow_html=True)
+    with st.expander("Quick local test guide"):
+        st.markdown("""
+        1. Run `streamlit run app.py`.
+        2. If OAuth env vars are not configured, LOCAL_TEST_MODE allows direct access.
+        3. Click **Load sample dataset** to test cleaning, stats, visualizations, and pipeline replay instantly.
+        4. Set `LOCAL_TEST_MODE=0` in production to enforce OAuth-only access.
+        """)
 
     authorized, demo_only = login_section()
-    auth_error = st.session_state.get("auth_error")
-    if auth_error and not authorized:
-        st.error(f"Authentication error: {auth_error}")
     if st.session_state.pop("just_logged_in", False):
-        st.success("Login successful. Redirecting to your workspace.")
-        if hasattr(st, "rerun"):
-            st.rerun()
-        else:
-            st.experimental_rerun()
-    disable_actions = demo_only
+        st.success("Login successful.")
+        st.rerun()
     if not authorized:
         st.warning("Please authenticate with Google OAuth to continue.")
         st.stop()
 
-    card("Upload Dataset", "upload")
-    uploaded = st.file_uploader("Upload CSV / Excel / JSON", type=["csv", "xls", "xlsx", "json"])
+    st.sidebar.header("Session Security")
+    st.sidebar.caption(f"Max upload size: {MAX_UPLOAD_MB}MB")
+    st.sidebar.caption("Env allowlist: AUTHORIZED_EMAIL / AUTHORIZED_EMAILS / AUTHORIZED_DOMAIN")
+
+    card("Upload Dataset")
+    c1, c2 = st.columns([2, 1])
+    with c1:
+        uploaded = st.file_uploader("Upload CSV / Excel / JSON", type=["csv", "xls", "xlsx", "json"])
+    with c2:
+        if st.button("Load sample dataset"):
+            df = sample_dataset()
+            set_df_state(df)
+            st.success("Loaded built-in sample dataset for local testing")
+            uploaded = None
     if uploaded:
         try:
             df = load_dataset(uploaded)
             set_df_state(df)
             st.success(f"Loaded `{uploaded.name}` - {df.shape[0]} rows, {df.shape[1]} cols")
-            st.dataframe(df.head(50))
         except Exception as e:
             st.error(f"Error loading file: {e}")
     end_card()
 
     df = get_df_state()
     if df is None:
-        st.info("Upload a dataset to enable cleaning, stats, and visualizations.")
+        st.info("Upload a dataset to begin.")
         return
 
-    card("Data Quality & Cleaning", "cleaning_services")
-    if st.checkbox("Show messy data detection"):
-        st.subheader("Missing values")
-        st.table(detect_missing(df))
-        st.subheader('Duplicate rows')
-        st.write(detect_duplicates(df))
-        st.subheader('Outlier counts (Z-score)')
-        st.json(detect_outliers_zscore(df))
-        st.subheader("Outlier counts (IQR)")
-        st.json(detect_outliers_iqr(df))
+    left, right = st.columns([3, 2])
 
-    st.subheader("String cleaning")
-    if st.button("Clean string columns (trim, lower, remove special)", disabled=disable_actions):
-        df = df.copy()
-        for c in df.select_dtypes(include=["object"]).columns:
-            df[c] = clean_strings(df[c])
-        st.session_state["df"] = df
-        st.success("String columns cleaned.")
-        st.dataframe(df.head(20))
+    with left:
+        card("Data Quality & Cleaning")
+        if st.checkbox("Show messy data detection"):
+            st.table(detect_missing(df))
+            st.write({"duplicates": int(detect_duplicates(df))})
+            st.json(detect_outliers_zscore(df))
+            st.json(detect_outliers_iqr(df))
 
-    st.subheader("Missing value handling")
-    col_choice = st.multiselect("Columns to operate on", options=list(df.columns))
-    strategy = st.selectbox("Strategy", ["mean", "median", "mode", "value"])
-    value = None
-    if strategy == "value":
-        value = st.text_input("Value to fill with")
-    if st.button("Apply fill missing", disabled=disable_actions):
-        df = fill_missing(df, strategy=strategy, columns=col_choice if col_choice else None, value=value)
-        st.session_state["df"] = df
-        st.success("Missing values filled")
-
-    if st.button("Drop columns with >50% missing", disabled=disable_actions):
-        df = drop_missing(df, threshold=0.5)
-        st.session_state["df"] = df
-        st.success("Dropped sparse columns")
-
-    st.subheader("Normalize numeric columns")
-    norm_cols = st.multiselect("Numeric columns to normalize", options=list(df.select_dtypes(include=["number"]).columns))
-    norm_strategy = st.selectbox("Normalization", ["min-max", "z-score"])
-    if st.button("Apply normalization", disabled=disable_actions):
-        if norm_strategy == "min-max":
-            df = normalize_minmax(df, columns=norm_cols if norm_cols else None)
-        else:
-            df = normalize_zscore(df, columns=norm_cols if norm_cols else None)
-        st.session_state["df"] = df
-        st.success("Normalization applied")
-
-    st.subheader("Convert column type")
-    col_to_convert = st.selectbox("Column", options=list(df.columns), key="convert_col")
-    target_type = st.selectbox("Target type", ["numeric", "datetime", "string"], key="convert_type")
-    if st.button("Convert", disabled=disable_actions):
-        df = convert_column_type(df, col_to_convert, target_type)
-        st.session_state["df"] = df
-        st.success("Column conversion complete")
-    end_card()
-
-    card("Processing Operations", "tune")
-    st.subheader("Filter rows")
-    fcol = st.selectbox("Filter column", options=list(df.columns), key="filter_col")
-    if pd.api.types.is_numeric_dtype(df[fcol]):
-        op = st.selectbox("Operator", [">", ">=", "<", "<=", "=="], key="filter_op")
-        fval = st.number_input("Value", value=0.0, key="filter_val")
-        if st.button("Apply filter", disabled=disable_actions):
-            if op == ">":
-                df = df[df[fcol] > fval]
-            elif op == ">=":
-                df = df[df[fcol] >= fval]
-            elif op == "<":
-                df = df[df[fcol] < fval]
-            elif op == "<=":
-                df = df[df[fcol] <= fval]
-            else:
-                df = df[df[fcol] == fval]
+        if st.button("Clean string columns", disabled=demo_only):
+            df = df.copy()
+            cols = list(df.select_dtypes(include=["object"]).columns)
+            for c in cols:
+                df[c] = clean_strings(df[c])
             st.session_state["df"] = df
-            st.success("Filter applied")
-    else:
-        ftext = st.text_input("Text contains", key="filter_text")
-        if st.button("Apply filter", disabled=disable_actions):
-            df = df[df[fcol].astype(str).str.contains(ftext, case=False, na=False)]
+            add_pipeline_step("clean_strings", {"columns": cols})
+            st.success("String columns cleaned")
+
+        col_choice = st.multiselect("Columns to operate on", options=list(df.columns))
+        strategy = st.selectbox("Missing strategy", ["mean", "median", "mode", "value"])
+        value = st.text_input("Value", value="") if strategy == "value" else None
+        if st.button("Apply fill missing", disabled=demo_only):
+            df = fill_missing(df, strategy=strategy, columns=col_choice or None, value=value)
             st.session_state["df"] = df
-            st.success("Filter applied")
+            add_pipeline_step("fill_missing", {"strategy": strategy, "columns": col_choice or None, "value": value})
 
-    st.subheader("Group & aggregate")
-    group_cols = st.multiselect("Group by", options=list(df.columns))
-    agg_cols = st.multiselect("Aggregate numeric columns", options=list(df.select_dtypes(include=["number"]).columns))
-    agg_func = st.selectbox("Aggregation", ["mean", "sum", "count", "min", "max"])
-    if st.button("Apply groupby"):
-        if group_cols and agg_cols:
-            grouped = df.groupby(group_cols)[agg_cols].agg(agg_func).reset_index()
-            st.dataframe(grouped.head(50))
-        else:
-            st.info("Select at least one group and one numeric column.")
+        if st.button("Drop columns with >50% missing", disabled=demo_only):
+            df = drop_missing(df, threshold=0.5)
+            st.session_state["df"] = df
+            add_pipeline_step("drop_missing", {"threshold": 0.5})
 
-    st.subheader("Merge / join datasets")
-    uploaded_b = st.file_uploader("Upload second dataset", type=["csv", "xls", "xlsx", "json"], key="upload_b")
-    if uploaded_b:
-        try:
-            df_b = load_dataset(uploaded_b)
-            st.success(f"Loaded `{uploaded_b.name}` - {df_b.shape[0]} rows, {df_b.shape[1]} cols")
-            left_key = st.selectbox("Left key", options=list(df.columns), key="left_key")
-            right_key = st.selectbox("Right key", options=list(df_b.columns), key="right_key")
-            how = st.selectbox("Join type", ["left", "right", "inner", "outer"])
-            if st.button("Apply merge", disabled=disable_actions):
-                df = df.merge(df_b, left_on=left_key, right_on=right_key, how=how)
+        norm_cols = st.multiselect("Numeric columns", options=list(df.select_dtypes(include=["number"]).columns))
+        norm_strategy = st.selectbox("Normalization", ["min-max", "z-score"])
+        if st.button("Apply normalization", disabled=demo_only):
+            df = normalize_minmax(df, norm_cols or None) if norm_strategy == "min-max" else normalize_zscore(df, norm_cols or None)
+            st.session_state["df"] = df
+            add_pipeline_step("normalize", {"strategy": norm_strategy, "columns": norm_cols or None})
+
+        col_to_convert = st.selectbox("Column", options=list(df.columns), key="convert_col")
+        target_type = st.selectbox("Target type", ["numeric", "datetime", "string"], key="convert_type")
+        if st.button("Convert", disabled=demo_only):
+            df = convert_column_type(df, col_to_convert, target_type)
+            st.session_state["df"] = df
+            add_pipeline_step("convert_type", {"column": col_to_convert, "target": target_type})
+        end_card()
+
+        card("Processing")
+        fcol = st.selectbox("Filter column", options=list(df.columns), key="filter_col")
+        if pd.api.types.is_numeric_dtype(df[fcol]):
+            op = st.selectbox("Operator", [">", ">=", "<", "<=", "=="], key="filter_op")
+            fval = st.number_input("Value", value=0.0, key="filter_val")
+            if st.button("Apply filter", disabled=demo_only):
+                if op == ">":
+                    df = df[df[fcol] > fval]
+                elif op == ">=":
+                    df = df[df[fcol] >= fval]
+                elif op == "<":
+                    df = df[df[fcol] < fval]
+                elif op == "<=":
+                    df = df[df[fcol] <= fval]
+                else:
+                    df = df[df[fcol] == fval]
                 st.session_state["df"] = df
-                st.success("Merge completed")
-        except Exception as e:
-            st.error(f"Error loading second dataset: {e}")
-    end_card()
+                add_pipeline_step("filter_numeric", {"column": fcol, "operator": op, "value": fval})
+        else:
+            ftext = st.text_input("Text contains", key="filter_text")
+            if st.button("Apply text filter", disabled=demo_only):
+                df = df[df[fcol].astype(str).str.contains(ftext, case=False, na=False)]
+                st.session_state["df"] = df
+                add_pipeline_step("filter_text", {"column": fcol, "contains": ftext})
 
-    card("Statistics & Probability", "insights")
+        sort_col = st.selectbox("Sort by", options=list(df.columns), key="sort_col")
+        ascending = st.checkbox("Ascending", value=True)
+        if st.button("Apply sort", disabled=demo_only):
+            df = df.sort_values(by=sort_col, ascending=ascending)
+            st.session_state["df"] = df
+            add_pipeline_step("sort", {"column": sort_col, "ascending": ascending})
+        end_card()
+
+    with right:
+        card("Reproducible Pipeline")
+        steps = st.session_state.get("pipeline_steps", [])
+        st.write(f"Recorded steps: {len(steps)}")
+        if steps:
+            st.json(steps)
+
+        if st.button("Replay pipeline from raw", disabled=demo_only):
+            out = run_pipeline(st.session_state["df_raw"], steps)
+            st.session_state["df"] = out
+            st.success("Pipeline replayed")
+
+        if steps:
+            st.download_button(
+                "Download pipeline JSON",
+                data=steps_to_json(steps),
+                file_name="pipeline.json",
+                mime="application/json",
+            )
+
+        uploaded_pipeline = st.file_uploader("Import pipeline JSON", type=["json"], key="pipeline_json")
+        if uploaded_pipeline is not None and st.button("Load & run imported pipeline", disabled=demo_only):
+            try:
+                imported_steps = steps_from_json(uploaded_pipeline.read())
+                st.session_state["pipeline_steps"] = imported_steps
+                st.session_state["df"] = run_pipeline(st.session_state["df_raw"], imported_steps)
+                st.success("Imported pipeline executed")
+            except Exception as e:
+                st.error(f"Invalid pipeline: {e}")
+
+        if st.button("Reset to raw dataset", disabled=demo_only):
+            st.session_state["df"] = st.session_state["df_raw"].copy()
+            st.session_state["pipeline_steps"] = []
+            st.success("State reset")
+        end_card()
+
+        card("Insights & Report")
+        summary = generate_summary_report(df)
+        st.text(summary)
+
+        st.subheader("AI Narrative Insights")
+        if st.button("Generate AI narrative"):
+            narrative, err = generate_llm_narrative(df, summary)
+            if err:
+                st.warning(f"AI unavailable: {err}")
+            else:
+                st.session_state["ai_narrative"] = narrative
+
+        ai_narrative = st.session_state.get("ai_narrative", "")
+        if ai_narrative:
+            st.markdown(ai_narrative)
+
+        if st.button("Generate report PDF", disabled=demo_only):
+            charts = []
+            numeric_cols = list(df.select_dtypes(include=["number"]).columns)
+            if numeric_cols:
+                charts.append(plot_heatmap(df.select_dtypes(include=["number"])))
+            report_text = summary + ("\n\nAI Narrative\n" + ai_narrative if ai_narrative else "")
+            pdf = report_to_pdf(report_text, charts)
+            st.download_button("Download report PDF", data=pdf, file_name="report.pdf", mime="application/pdf")
+        end_card()
+
+    card("Statistics & Visualizations")
+    numeric_cols = list(df.select_dtypes(include=["number"]).columns)
+    cat_cols = list(df.select_dtypes(exclude=["number"]).columns)
+
     if st.checkbox("Show summary statistics"):
         st.dataframe(summary_stats(df))
 
-    numeric_cols = list(df.select_dtypes(include=["number"]).columns)
     if numeric_cols:
-        st.subheader("Confidence Interval")
-        col = st.selectbox("Column for CI", options=numeric_cols, key="ci_col")
+        col = st.selectbox("CI column", options=numeric_cols)
         if st.button("Compute CI"):
-            ci = confidence_interval(df[col].dropna())
-            st.write({"95% CI": ci})
-
-        st.subheader("T-test (two numeric columns)")
-        tcol1 = st.selectbox("Series 1", options=numeric_cols, key="t1")
-        tcol2 = st.selectbox("Series 2", options=numeric_cols, key="t2")
-        if st.button("Run t-test"):
-            res = t_test(df[tcol1], df[tcol2])
-            st.write(res)
-            p = res.get("p")
-            if p is not None:
-                msg = "likely different" if p < 0.05 else "not clearly different"
-                st.caption(f"Plain-language: the two groups are {msg} (p < 0.05 threshold).")
-
-    cat_cols = list(df.select_dtypes(exclude=["number"]).columns)
-    if len(cat_cols) >= 2:
-        st.subheader("Chi-square test (two categorical columns)")
-        c1 = st.selectbox("Category A", options=cat_cols, key="c1")
-        c2 = st.selectbox("Category B", options=cat_cols, key="c2")
-        if st.button("Run chi-square"):
-            res = chi_square_test(df[c1], df[c2])
-            st.write(res)
-            p = res.get("p")
-            if p is not None:
-                msg = "likely associated" if p < 0.05 else "not clearly associated"
-                st.caption(f"Plain-language: the categories are {msg} (p < 0.05 threshold).")
-
-    if numeric_cols:
-        st.subheader("Correlation & regression")
-        rcol1 = st.selectbox("X", options=numeric_cols, key="r1")
-        rcol2 = st.selectbox("Y", options=numeric_cols, key="r2")
-        if st.button("Compute correlation"):
-            corr = correlation_matrix(df[numeric_cols])
-            st.dataframe(corr)
-        if st.button("Run linear regression"):
-            res = linear_regression(df[rcol1], df[rcol2])
-            st.write(res)
-            r2 = res.get("r2")
-            if r2 is not None:
-                strength = "strong" if r2 >= 0.7 else "moderate" if r2 >= 0.4 else "weak"
-                st.caption(f"Plain-language: the linear relationship looks {strength} (R² = {r2:.2f}).")
-
-    st.subheader("Distributions")
-    dist_choice = st.selectbox("Distribution", ["normal", "binomial"])
-    if dist_choice == "normal":
-        mu = st.number_input("Mean (mu)", value=0.0)
-        sigma = st.number_input("Std dev (sigma)", value=1.0, min_value=0.0001)
-        if st.button("Plot normal PDF"):
-            pdf = normal_distribution(mu, sigma)
-            png = plot_line(pdf, x_col="x", y_col="pdf", title="Normal PDF")
-            st.image(png)
-            st.download_button("Download PDF chart", data=png, file_name="normal_pdf.png", mime="image/png")
-    else:
-        n = st.number_input("Trials (n)", value=10, min_value=1, step=1)
-        p = st.slider("Success probability (p)", min_value=0.0, max_value=1.0, value=0.5)
-        if st.button("Plot binomial PMF"):
-            pmf = binomial_distribution(int(n), float(p))
-            png = plot_bar(pmf, x_col="k", y_col="pmf", title="Binomial PMF")
-            st.image(png)
-            st.download_button("Download PMF chart", data=png, file_name="binomial_pmf.png", mime="image/png")
-    end_card()
-
-    card("Visualizations", "stacked_line_chart")
-    if numeric_cols:
-        st.subheader("Histogram")
-        hcol = st.selectbox("Histogram column", options=numeric_cols, key="hist")
-        if st.button("Show histogram"):
-            png = plot_histogram(df[hcol])
-            st.image(png)
-            st.download_button("Download histogram PNG", data=png, file_name=f"hist_{hcol}.png", mime="image/png")
+            st.write({"95% CI": confidence_interval(df[col].dropna())})
 
     if len(numeric_cols) >= 2:
-        st.subheader("Scatter plot")
-        x = st.selectbox("X", options=numeric_cols, key="x")
-        y = st.selectbox("Y", options=numeric_cols, key="y")
+        t1 = st.selectbox("Series 1", options=numeric_cols, key="t1")
+        t2 = st.selectbox("Series 2", options=numeric_cols, key="t2")
+        if st.button("Run t-test"):
+            st.write(t_test(df[t1], df[t2]))
+
+        x = st.selectbox("Regression X", options=numeric_cols, key="rx")
+        y = st.selectbox("Regression Y", options=numeric_cols, key="ry")
+        if st.button("Run linear regression"):
+            st.write(linear_regression(df[x], df[y]))
+
         if st.button("Show scatter"):
-            png = plot_scatter(df, x, y)
-            st.image(png)
-            st.download_button("Download scatter PNG", data=png, file_name=f"scatter_{x}_{y}.png", mime="image/png")
+            st.image(plot_scatter(df, x, y), width="stretch")
 
-    if cat_cols:
-        st.subheader("Bar chart (category counts)")
-        bcol = st.selectbox("Category column", options=cat_cols, key="bar")
-        if st.button("Show bar chart"):
-            counts = df[bcol].value_counts().reset_index()
-            counts.columns = ["category", "count"]
-            png = plot_bar(counts, x_col="category", y_col="count", title=f"Counts - {bcol}")
-            st.image(png)
-            st.download_button("Download bar PNG", data=png, file_name=f"bar_{bcol}.png", mime="image/png")
+    if len(cat_cols) >= 2:
+        c1 = st.selectbox("Category A", options=cat_cols)
+        c2 = st.selectbox("Category B", options=cat_cols)
+        if st.button("Run chi-square"):
+            st.write(chi_square_test(df[c1], df[c2]))
 
-    date_cols = [c for c in df.columns if pd.api.types.is_datetime64_any_dtype(df[c])]
-    if date_cols and numeric_cols:
-        st.subheader("Time-series line chart")
-        dcol = st.selectbox("Date column", options=date_cols, key="date")
-        vcol = st.selectbox("Value column", options=numeric_cols, key="value")
-        if st.button("Show time series"):
-            series_df = df[[dcol, vcol]].dropna().sort_values(by=dcol)
-            png = plot_line(series_df, x_col=dcol, y_col=vcol, title=f"{vcol} over time")
-            st.image(png)
-            st.download_button("Download line PNG", data=png, file_name=f"line_{vcol}.png", mime="image/png")
+    if numeric_cols:
+        hcol = st.selectbox("Histogram column", options=numeric_cols)
+        if st.button("Show histogram"):
+            st.image(plot_histogram(df[hcol]), width="stretch")
 
-    if st.checkbox("Show correlation heatmap"):
-        png = plot_heatmap(df.select_dtypes(include=["number"]))
-        st.image(png)
-        st.download_button("Download heatmap PNG", data=png, file_name="heatmap.png", mime="image/png")
+    if st.checkbox("Show correlation heatmap") and numeric_cols:
+        st.image(plot_heatmap(df.select_dtypes(include=["number"])), width="stretch")
+
+    dist = st.selectbox("Distribution", ["normal", "binomial"])
+    if dist == "normal":
+        mu = st.number_input("Mean", value=0.0)
+        sigma = st.number_input("Std", value=1.0, min_value=0.0001)
+        if st.button("Plot normal"):
+            st.image(plot_line(normal_distribution(mu, sigma), "x", "pdf", "Normal PDF"), width="stretch")
+    else:
+        n = st.number_input("Trials", value=10, min_value=1, step=1)
+        p = st.slider("Success probability", 0.0, 1.0, 0.5)
+        if st.button("Plot binomial"):
+            st.image(plot_bar(binomial_distribution(int(n), float(p)), "k", "pmf", "Binomial PMF"), width="stretch")
     end_card()
 
-    card("Insights & Report", "summarize")
-    st.subheader("Auto-summary")
-    summary = generate_summary_report(df)
-    st.text(summary)
-
-    if st.button("Generate report PDF", disabled=disable_actions):
-        charts = []
-        if numeric_cols:
-            charts.append(plot_heatmap(df.select_dtypes(include=["number"])))
-        pdf = report_to_pdf(summary, charts)
-        st.download_button("Download report PDF", data=pdf, file_name="report.pdf", mime="application/pdf")
-    end_card()
-
-    card("Export & Share", "download")
+    card("Export & Share")
     if not demo_only:
-        csv = df.to_csv(index=False).encode("utf-8")
-        st.download_button("Download cleaned CSV", data=csv, file_name="cleaned.csv", mime="text/csv")
+        st.download_button("Download cleaned CSV", data=df.to_csv(index=False).encode("utf-8"), file_name="cleaned.csv", mime="text/csv")
         with io.BytesIO() as buf:
             df.to_excel(buf, index=False)
             buf.seek(0)
-            st.download_button(
-                "Download cleaned Excel",
-                data=buf.read(),
-                file_name="cleaned.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            )
-        json_data = df.to_json(orient="records").encode("utf-8")
-        st.download_button("Download cleaned JSON", data=json_data, file_name="cleaned.json", mime="application/json")
-    else:
-        st.info("Demo mode disables downloads.")
+            st.download_button("Download cleaned Excel", data=buf.read(), file_name="cleaned.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        st.download_button("Download cleaned JSON", data=df.to_json(orient="records").encode("utf-8"), file_name="cleaned.json", mime="application/json")
 
-    st.subheader("Send Email")
-    if demo_only:
-        st.info("Demo mode disables email links.")
-    else:
         to_email = st.text_input("Send to email")
-        subject = "Data Analysis Report"
-        body = "Attached is your data analysis report and cleaned dataset."
         if to_email:
+            subject = "Data Analysis Report"
+            body = "Attached is your data analysis report and cleaned dataset."
             mailto = f"mailto:{to_email}?subject={quote(subject)}&body={quote(body)}"
             st.markdown(f"[Open email client]({mailto})")
-            st.caption("Your email client will open. Attach files manually.")
+    else:
+        st.info("Demo mode disables exports and email links.")
     end_card()
 
-    st.caption(f"Authorized email: {AUTHORIZED_EMAIL or 'not set'}")
+    st.dataframe(df.head(100), width="stretch")
+    st.caption(f"Authorized email anchor: {AUTHORIZED_EMAIL or 'not set'}")
 
 
 if __name__ == "__main__":

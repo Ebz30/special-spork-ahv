@@ -11,7 +11,9 @@ load_dotenv()
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
-AUTHORIZED_EMAIL = os.getenv("AUTHORIZED_EMAIL")
+AUTHORIZED_EMAIL = os.getenv("AUTHORIZED_EMAIL", "")
+AUTHORIZED_EMAILS = os.getenv("AUTHORIZED_EMAILS", "")
+AUTHORIZED_DOMAIN = os.getenv("AUTHORIZED_DOMAIN", "")
 
 
 def _base64url_encode(raw: bytes) -> str:
@@ -95,8 +97,25 @@ def refresh_access_token(refresh_token: str) -> dict:
         return {"_status": 0, "_error": str(e)}
 
 
+def _allowed_emails() -> set[str]:
+    values = [AUTHORIZED_EMAIL, AUTHORIZED_EMAILS]
+    emails: set[str] = set()
+    for value in values:
+        for part in value.split(","):
+            part = part.strip().lower()
+            if part:
+                emails.add(part)
+    return emails
+
+
 def is_authorized(user_info: dict) -> bool:
-    email = user_info.get("email")
-    if not email or not AUTHORIZED_EMAIL:
+    email = str(user_info.get("email", "")).strip().lower()
+    if not email:
         return False
-    return email.lower() == AUTHORIZED_EMAIL.lower()
+
+    if AUTHORIZED_DOMAIN.strip():
+        domain = AUTHORIZED_DOMAIN.strip().lower()
+        if email.endswith(f"@{domain}"):
+            return True
+
+    return email in _allowed_emails()
